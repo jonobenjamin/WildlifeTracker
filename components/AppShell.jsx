@@ -6,6 +6,7 @@ import { usePathname } from 'next/navigation';
 import { useMemo, useState } from 'react';
 import { useAuth } from '@/lib/authContext';
 import { normalizeRole } from '@/lib/roles';
+import LegalFooter from '@/components/LegalFooter';
 
 const NAV_ITEMS = [
   { href: '/map', label: 'Concession Map', roles: ['admin', 'guide', 'researcher'] },
@@ -125,12 +126,7 @@ export default function AppShell({ title, children, sidebarBottom = null }) {
 
         <main className="flex-1 p-6 min-w-0">{children}</main>
 
-        <footer className="px-6 py-3 text-xs text-portal-text-muted border-t border-portal-border bg-white">
-          © {new Date().getFullYear()} Khwai Private Reserve Monitoring System | Developed by{' '}
-          <a href="https://okavangowater.com" target="_blank" rel="noreferrer" className="font-semibold" style={{ color: 'var(--kpr-green)' }}>
-            okavangowater.com
-          </a>
-        </footer>
+        <LegalFooter />
       </div>
     </div>
   );
