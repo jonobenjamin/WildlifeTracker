@@ -12,7 +12,6 @@ const {
 const {
   filterObservationsForRead,
   assertCanReadObservation,
-  canReadObservation,
   assertCanMutateObservation,
   resolveCreatedByUidForCreate,
   deletedByFromAuth,
@@ -188,7 +187,9 @@ router.get('/recent-map', requireRecentMapAccess, async (req, res) => {
       const ts = data.timestamp ? new Date(data.timestamp) : null;
       if (!ts || Number.isNaN(ts.getTime()) || ts < cutoff) return;
 
-      const row = {
+      // Shared layer: admin / guide / researcher all see each other's
+      // sightings from the past N days (auth already gated above).
+      observations.push({
         id: doc.id,
         category: 'Sighting',
         animal: data.animal,
@@ -199,10 +200,7 @@ router.get('/recent-map', requireRecentMapAccess, async (req, res) => {
         timestamp: data.timestamp,
         user: data.user || null,
         createdByUid: data.createdByUid || data.created_by_uid || null,
-      };
-      // Defense in depth: apply same READ ACL as GET / (apiKey/guide/researcher OK).
-      if (!canReadObservation(req, row)) return;
-      observations.push(row);
+      });
     });
 
     res.json({
@@ -329,6 +327,9 @@ router.post('/', upload.single('image'), async (req, res) => {
       incident_type,
       poaching_type,
       poached_animal,
+      incident_subtype,
+      extra_fields,
+      notes,
       maintenance_type,
       latitude,
       longitude,
@@ -427,11 +428,18 @@ router.post('/', upload.single('image'), async (req, res) => {
         const n = Number(species_count);
         if (Number.isFinite(n)) observationData.species_count = n;
       }
+      if (notes) observationData.notes = notes;
     }
     if (category === 'Incident') {
       observationData.incident_type = incident_type;
       if (poaching_type) observationData.poaching_type = poaching_type;
       if (poached_animal) observationData.poached_animal = poached_animal;
+      if (incident_subtype) observationData.incident_subtype = incident_subtype;
+      if (animal) observationData.animal = animal;
+      if (extra_fields && typeof extra_fields === 'object') {
+        observationData.extra_fields = extra_fields;
+      }
+      if (notes) observationData.notes = notes;
     }
     if (category === 'Maintenance') observationData.maintenance_type = maintenance_type;
 
@@ -597,6 +605,8 @@ router.patch('/:id', async (req, res) => {
       'incident_type',
       'poaching_type',
       'poached_animal',
+      'incident_subtype',
+      'extra_fields',
       'maintenance_type',
       'notes',
       'user',

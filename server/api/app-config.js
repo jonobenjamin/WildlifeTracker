@@ -54,6 +54,30 @@ function requireAdmin(req, res) {
   return value.map((v) => String(v || '').trim()).filter(Boolean);
 }
 
+function cleanExtraFields(value) {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((field, i) => {
+      if (!field || typeof field !== 'object') return null;
+      const label = String(field.label || '').trim();
+      if (!label) return null;
+      const keyRaw = String(field.key || '').trim();
+      const key =
+        keyRaw ||
+        slugify(label) ||
+        `field_${i}`;
+      return { key, label, type: 'text' };
+    })
+    .filter(Boolean);
+}
+
+function isMortalitiesKind(kind, name) {
+  return (
+    String(kind || '').toLowerCase() === 'mortalities' ||
+    String(name || '').toLowerCase() === 'mortalities'
+  );
+}
+
 function withDefaultSexes(row) {
   if (!row || Array.isArray(row.sexes)) return row;
   return { ...row, sexes: [...DEFAULT_SEXES] };
@@ -101,6 +125,30 @@ async function ensureSeeded(db) {
       seeded.incidents += 1;
     });
     await batch.commit();
+  } else {
+    const existing = await db.collection(INCIDENTS_COLLECTION).get();
+    const hasMortalities = existing.docs.some((doc) => {
+      const data = doc.data() || {};
+      return isMortalitiesKind(data.kind, data.name);
+    });
+    if (!hasMortalities) {
+      const orders = existing.docs.map((d) => Number(d.data().sortOrder || 0));
+      const sortOrder = orders.length ? Math.max(...orders) + 1 : 0;
+      await db.collection(INCIDENTS_COLLECTION).add({
+        name: 'Mortalities',
+        subtypes: [],
+        kind: 'mortalities',
+        linkSpecies: true,
+        extraFields: [{ key: 'cause_of_death', label: 'Cause of death', type: 'text' }],
+        iconUrl: null,
+        iconPath: null,
+        sortOrder,
+        active: true,
+        createdAt: now,
+        updatedAt: now,
+      });
+      seeded.incidents += 1;
+    }
   }
 
   return seeded;
@@ -311,9 +359,19 @@ module.exports = (db) => {
           : existing.empty
             ? 0
             : Number(existing.docs[0].data().sortOrder || 0) + 1;
+      const kind = isMortalitiesKind(req.body.kind, name) ? 'mortalities' : 'standard';
+      const extraFields = cleanExtraFields(req.body.extraFields);
       const doc = {
-        name,
-        subtypes: cleanStringList(req.body.subtypes),
+        name: kind === 'mortalities' ? (name || 'Mortalities') : name,
+        subtypes: kind === 'mortalities' ? [] : cleanStringList(req.body.subtypes),
+        kind,
+        linkSpecies: kind === 'mortalities' || req.body.linkSpecies === true,
+        extraFields:
+          extraFields.length > 0
+            ? extraFields
+            : kind === 'mortalities'
+              ? [{ key: 'cause_of_death', label: 'Cause of death', type: 'text' }]
+              : [],
         iconUrl: req.body.iconUrl || null,
         iconPath: req.body.iconPath || null,
         sortOrder: Number.isFinite(sortOrder) ? sortOrder : 0,
@@ -344,6 +402,17 @@ module.exports = (db) => {
         updates.name = name;
       }
       if (req.body.subtypes !== undefined) updates.subtypes = cleanStringList(req.body.subtypes);
+      if (req.body.kind !== undefined || req.body.name !== undefined) {
+        const nextName = updates.name || snap.data().name;
+        const nextKind = req.body.kind !== undefined ? req.body.kind : snap.data().kind;
+        updates.kind = isMortalitiesKind(nextKind, nextName) ? 'mortalities' : 'standard';
+        updates.linkSpecies = updates.kind === 'mortalities' || req.body.linkSpecies === true;
+        if (updates.kind === 'mortalities') updates.subtypes = [];
+      }
+      if (req.body.linkSpecies !== undefined && updates.kind !== 'mortalities') {
+        updates.linkSpecies = !!req.body.linkSpecies;
+      }
+      if (req.body.extraFields !== undefined) updates.extraFields = cleanExtraFields(req.body.extraFields);
       if (req.body.sortOrder !== undefined) updates.sortOrder = Number(req.body.sortOrder) || 0;
       if (req.body.active !== undefined) updates.active = !!req.body.active;
       if (req.body.iconUrl !== undefined) updates.iconUrl = req.body.iconUrl || null;

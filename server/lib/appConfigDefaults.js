@@ -154,6 +154,9 @@ function buildDefaultIncidents() {
     {
       name: 'Poaching',
       subtypes: ['Carcass', 'Snare', 'Poacher', 'Fishing net/equipment'],
+      kind: 'standard',
+      linkSpecies: false,
+      extraFields: [],
       iconUrl: '/data/icons/incidents/poaching.svg',
       iconPath: null,
       sortOrder: 0,
@@ -162,9 +165,25 @@ function buildDefaultIncidents() {
     {
       name: 'Litter',
       subtypes: [],
+      kind: 'standard',
+      linkSpecies: false,
+      extraFields: [],
       iconUrl: '/data/icons/incidents/litter.svg',
       iconPath: null,
       sortOrder: 1,
+      active: true,
+    },
+    {
+      name: 'Mortalities',
+      subtypes: [],
+      kind: 'mortalities',
+      linkSpecies: true,
+      extraFields: [
+        { key: 'cause_of_death', label: 'Cause of death', type: 'text' },
+      ],
+      iconUrl: null,
+      iconPath: null,
+      sortOrder: 2,
       active: true,
     },
   ];

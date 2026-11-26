@@ -137,8 +137,59 @@ function emptySpeciesForm() {
 function emptyIncidentForm() {
   return {
     name: '',
+    kind: 'standard',
     subtypes: [],
+    extraFields: [],
   };
+}
+
+function ExtraFieldsEditor({ values, onChange }) {
+  function addField() {
+    onChange([
+      ...values,
+      { key: '', label: '', type: 'text' },
+    ]);
+  }
+
+  return (
+    <div className="space-y-2">
+      <div className="flex items-end justify-between gap-2">
+        <label className="kpr-label mb-0">Extra text cells</label>
+        <span className="text-[11px] text-portal-text-muted">
+          e.g. Cause of death — shown on the phone when recording this incident
+        </span>
+      </div>
+      <ul className="space-y-1.5">
+        {values.length === 0 && (
+          <li className="text-xs text-portal-text-muted italic">None yet — add a text cell below.</li>
+        )}
+        {values.map((field, idx) => (
+          <li key={`${field.key || 'new'}-${idx}`} className="flex items-center gap-2">
+            <input
+              className="kpr-input flex-1"
+              value={field.label}
+              placeholder="Cell name, e.g. Cause of death"
+              onChange={(e) => {
+                const next = [...values];
+                next[idx] = { ...next[idx], label: e.target.value };
+                onChange(next);
+              }}
+            />
+            <button
+              type="button"
+              className="text-xs font-semibold px-2 py-2 rounded border border-portal-danger/40 text-portal-danger hover:bg-red-50"
+              onClick={() => onChange(values.filter((_, i) => i !== idx))}
+            >
+              Remove
+            </button>
+          </li>
+        ))}
+      </ul>
+      <button type="button" className="kpr-btn-secondary" onClick={addField}>
+        + Add a text cell
+      </button>
+    </div>
+  );
 }
 
 export default function AppConfigurationPage() {
@@ -242,19 +293,26 @@ export default function AppConfigurationPage() {
     }
   }
 
-  async function saveIncident(form, id) {
+  async function saveIncident(form, id, iconFile) {
     setBusy(true);
     try {
+      let savedId = id;
       if (id) {
         await apiFetch(`/api/app-config/incidents/${id}`, {
           method: 'PATCH',
           body: JSON.stringify(form),
         });
       } else {
-        await apiFetch('/api/app-config/incidents', {
+        const created = await apiFetch('/api/app-config/incidents', {
           method: 'POST',
           body: JSON.stringify(form),
         });
+        savedId = created.data?.id;
+      }
+      if (iconFile && savedId) {
+        const fd = new FormData();
+        fd.append('icon', iconFile);
+        await apiUpload(`/api/app-config/incidents/${savedId}/icon`, fd);
       }
       setEditingIncident(null);
       setCreatingIncident(false);
@@ -457,9 +515,14 @@ export default function AppConfigurationPage() {
                   <div className="min-w-0 flex-1">
                     <div className="font-semibold">{item.name}</div>
                     <div className="text-xs text-portal-text-muted">
-                      {(item.subtypes || []).length
-                        ? `Subtypes: ${(item.subtypes || []).join(', ')}`
-                        : 'No subtypes'}
+                      {item.kind === 'mortalities' || item.linkSpecies
+                        ? `Mortalities — uses all ${species.length} species`
+                        : (item.subtypes || []).length
+                          ? `Subtypes: ${(item.subtypes || []).join(', ')}`
+                          : 'No subtypes'}
+                      {(item.extraFields || []).length
+                        ? ` · Extra cells: ${(item.extraFields || []).map((f) => f.label).join(', ')}`
+                        : ''}
                     </div>
                   </div>
                   <label className="text-xs font-semibold text-portal-text-muted cursor-pointer hover:underline">
@@ -666,11 +729,27 @@ function IncidentEditorModal({ item, busy, onClose, onSave }) {
     item
       ? {
           name: item.name || '',
+          kind: item.kind === 'mortalities' || item.linkSpecies ? 'mortalities' : 'standard',
           subtypes: [...(item.subtypes || [])],
+          extraFields: [...(item.extraFields || [])],
         }
       : emptyIncidentForm()
   );
+  const [iconFile, setIconFile] = useState(null);
   const [error, setError] = useState(null);
+  const isMortalities = form.kind === 'mortalities';
+
+  function setKind(kind) {
+    setForm((f) => ({
+      ...f,
+      kind,
+      name: kind === 'mortalities' ? (f.name.trim() || 'Mortalities') : f.name,
+      extraFields:
+        kind === 'mortalities' && (!f.extraFields || f.extraFields.length === 0)
+          ? [{ key: 'cause_of_death', label: 'Cause of death', type: 'text' }]
+          : f.extraFields,
+    }));
+  }
 
   async function submit(e) {
     e.preventDefault();
@@ -683,9 +762,19 @@ function IncidentEditorModal({ item, busy, onClose, onSave }) {
       await onSave(
         {
           name: form.name.trim(),
-          subtypes: form.subtypes.map((v) => v.trim()).filter(Boolean),
+          kind: form.kind,
+          linkSpecies: form.kind === 'mortalities',
+          subtypes: form.kind === 'mortalities' ? [] : form.subtypes.map((v) => v.trim()).filter(Boolean),
+          extraFields: (form.extraFields || [])
+            .map((field) => ({
+              key: field.key,
+              label: String(field.label || '').trim(),
+              type: 'text',
+            }))
+            .filter((field) => field.label),
         },
-        item?.id
+        item?.id,
+        iconFile
       );
     } catch (err) {
       setError(err.message || 'Save failed');
@@ -698,6 +787,17 @@ function IncidentEditorModal({ item, busy, onClose, onSave }) {
         <h3 className="text-base font-semibold mb-4">{item ? 'Edit incident type' : 'Add incident type'}</h3>
         <form onSubmit={submit} className="space-y-4">
           <div>
+            <label className="kpr-label">Incident template</label>
+            <select
+              className="kpr-input"
+              value={form.kind}
+              onChange={(e) => setKind(e.target.value)}
+            >
+              <option value="standard">Standard incident</option>
+              <option value="mortalities">Mortalities</option>
+            </select>
+          </div>
+          <div>
             <label className="kpr-label">Incident name</label>
             <input
               className="kpr-input"
@@ -706,18 +806,44 @@ function IncidentEditorModal({ item, busy, onClose, onSave }) {
               required
             />
           </div>
-          <StringListEditor
-            label="Subtypes"
-            hint="e.g. Carcass, Snare, Poacher…"
-            values={form.subtypes}
-            onChange={(v) => setForm((f) => ({ ...f, subtypes: v }))}
-          />
-          {item?.iconUrl && (
-            <div className="flex items-center gap-3 text-xs text-portal-text-muted">
-              <IconThumb src={item.iconUrl} label={item.name} size={48} />
-              Current icon — upload a new one from the list row to replace.
-            </div>
+          {isMortalities ? (
+            <p className="text-xs text-portal-text-muted rounded border border-portal-border bg-portal-surface-muted/50 p-3">
+              Mortalities uses the full species list from Sightings configuration. On the phone the
+              user picks the animal, then fills the extra cells below (typically Cause of death).
+              One icon is used for every mortality.
+            </p>
+          ) : (
+            <StringListEditor
+              label="Subtypes"
+              hint="e.g. Carcass, Snare, Poacher…"
+              values={form.subtypes}
+              onChange={(v) => setForm((f) => ({ ...f, subtypes: v }))}
+            />
           )}
+          <ExtraFieldsEditor
+            values={form.extraFields || []}
+            onChange={(v) => setForm((f) => ({ ...f, extraFields: v }))}
+          />
+          <div>
+            <label className="kpr-label">Icon</label>
+            <p className="text-[11px] text-portal-text-muted mb-2">
+              {isMortalities
+                ? 'This single icon is used for all mortalities on the map and in the field app.'
+                : 'Used for this incident type on the map and in the field app.'}
+            </p>
+            <div className="flex items-center gap-3">
+              <IconThumb src={item?.iconUrl} label={form.name} size={48} />
+              <label className="kpr-btn-secondary cursor-pointer">
+                {iconFile ? iconFile.name : 'Upload icon'}
+                <input
+                  type="file"
+                  accept="image/*,.svg"
+                  className="hidden"
+                  onChange={(e) => setIconFile(e.target.files?.[0] || null)}
+                />
+              </label>
+            </div>
+          </div>
           {error && <p className="text-sm text-portal-danger">{error}</p>}
           <div className="flex gap-3 pt-1">
             <button type="submit" className="kpr-btn flex-1" disabled={busy}>
